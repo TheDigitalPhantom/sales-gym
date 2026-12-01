@@ -1,0 +1,528 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>TDP Teleprompter</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+
+    body {
+      background: #000;
+      color: #fff;
+      font-family: 'Georgia', serif;
+      height: 100dvh;
+      overflow: hidden;
+      touch-action: manipulation;
+    }
+
+    /* Camera feed — fills the screen */
+    #camera {
+      position: fixed;
+      top: 0; left: 0;
+      width: 100%; height: 100%;
+      object-fit: cover;
+      transform: scaleX(-1); /* mirror for selfie feel */
+      z-index: 1;
+    }
+
+    /* Dark gradient overlay so text is readable */
+    #overlay {
+      position: fixed;
+      top: 0; left: 0;
+      width: 100%; height: 100%;
+      background: linear-gradient(to bottom, rgba(0,0,0,0.15) 0%, rgba(0,0,0,0.55) 40%, rgba(0,0,0,0.75) 100%);
+      z-index: 2;
+    }
+
+    /* Scrolling text container */
+    #prompter-wrap {
+      position: fixed;
+      top: 0; left: 0;
+      width: 100%; height: 100%;
+      z-index: 3;
+      overflow: hidden;
+      cursor: pointer;
+    }
+
+    #prompter-text {
+      padding: 55vh 24px 60vh;
+      font-size: 32px;
+      line-height: 1.55;
+      color: #fff;
+      text-shadow: 0 2px 12px rgba(0,0,0,0.9);
+      white-space: pre-wrap;
+      transform: translateY(0px);
+      will-change: transform;
+    }
+
+    /* Focus line — centre of screen */
+    #focus-line {
+      position: fixed;
+      top: 50%;
+      left: 0;
+      width: 100%;
+      height: 3px;
+      background: rgba(255,255,255,0.25);
+      z-index: 4;
+      pointer-events: none;
+    }
+
+    /* Controls bar */
+    #controls {
+      position: fixed;
+      bottom: 0; left: 0;
+      width: 100%;
+      padding: 12px 16px 20px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      background: rgba(0,0,0,0.6);
+      backdrop-filter: blur(8px);
+      z-index: 10;
+    }
+
+    button {
+      border: none;
+      border-radius: 10px;
+      font-size: 15px;
+      font-weight: 700;
+      padding: 10px 16px;
+      cursor: pointer;
+      touch-action: manipulation;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    #btn-play {
+      background: #fff;
+      color: #000;
+      flex: 1;
+      font-size: 17px;
+    }
+
+    #btn-rec {
+      background: #e53e3e;
+      color: #fff;
+      min-width: 72px;
+    }
+
+    #btn-rec.recording {
+      background: #fff;
+      color: #e53e3e;
+      animation: pulse 1s infinite;
+    }
+
+    @keyframes pulse {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.6; }
+    }
+
+    .btn-sm {
+      background: rgba(255,255,255,0.15);
+      color: #fff;
+      min-width: 44px;
+      font-size: 20px;
+      padding: 10px 12px;
+    }
+
+    /* Speed label */
+    #speed-label {
+      color: rgba(255,255,255,0.7);
+      font-size: 13px;
+      text-align: center;
+      min-width: 36px;
+    }
+
+    /* Edit panel */
+    #edit-panel {
+      display: none;
+      position: fixed;
+      inset: 0;
+      background: rgba(0,0,0,0.95);
+      z-index: 20;
+      flex-direction: column;
+      padding: 24px 20px;
+      gap: 16px;
+    }
+
+    #edit-panel.open { display: flex; }
+
+    #edit-panel h2 {
+      font-size: 20px;
+      font-weight: 700;
+    }
+
+    #edit-panel textarea {
+      flex: 1;
+      background: #111;
+      color: #fff;
+      border: 1px solid #333;
+      border-radius: 10px;
+      padding: 14px;
+      font-size: 16px;
+      line-height: 1.6;
+      resize: none;
+      font-family: inherit;
+    }
+
+    #btn-save {
+      background: #fff;
+      color: #000;
+      font-size: 17px;
+      padding: 14px;
+      border-radius: 12px;
+    }
+
+    /* Status bar */
+    #status {
+      position: fixed;
+      top: 12px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: rgba(0,0,0,0.6);
+      color: #fff;
+      font-size: 13px;
+      padding: 6px 14px;
+      border-radius: 20px;
+      z-index: 10;
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 0.3s;
+    }
+
+    #status.show { opacity: 1; }
+
+    /* Recording indicator */
+    #rec-dot {
+      position: fixed;
+      top: 14px;
+      right: 16px;
+      width: 12px; height: 12px;
+      background: #e53e3e;
+      border-radius: 50%;
+      z-index: 10;
+      display: none;
+      animation: pulse 1s infinite;
+    }
+
+    #rec-dot.show { display: block; }
+
+    /* Tap hint */
+    #tap-hint {
+      position: fixed;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      color: rgba(255,255,255,0.5);
+      font-size: 15px;
+      z-index: 5;
+      pointer-events: none;
+      text-align: center;
+    }
+  </style>
+</head>
+<body>
+
+<video id="camera" autoplay playsinline muted></video>
+<div id="overlay"></div>
+<div id="focus-line"></div>
+<div id="rec-dot"></div>
+<div id="status"></div>
+
+<div id="prompter-wrap">
+  <div id="prompter-text"></div>
+  <div id="tap-hint">Tap to start scrolling</div>
+</div>
+
+<div id="controls">
+  <button class="btn-sm" id="btn-smaller">A−</button>
+  <button class="btn-sm" id="btn-larger">A+</button>
+  <button class="btn-sm" id="btn-slower">−</button>
+  <span id="speed-label">45</span>
+  <button class="btn-sm" id="btn-faster">+</button>
+  <button id="btn-play">▶ Start</button>
+  <button class="btn-sm" id="btn-edit">✏️</button>
+  <button id="btn-rec">⏺ REC</button>
+</div>
+
+<!-- Edit panel -->
+<div id="edit-panel">
+  <h2>Paste or edit your script</h2>
+  <textarea id="script-input"></textarea>
+  <button id="btn-save">Save and return</button>
+</div>
+
+<script>
+// ── Default script: 10 hooks ──────────────────────────────────────────────────
+const DEFAULT_SCRIPT = `HOOK 01 — Meeting recap
+
+If you're spending 20 minutes after every meeting writing up notes and action items, there's a faster way. I show managers and business owners how to skip that completely, so they get the summary, the action items and the follow-up email out in under 2 minutes. The tool is already in Teams, Meet or Zoom. One prompt. Here's how.
+
+─────────────────────────
+
+HOOK 02 — Follow-up email
+
+Most follow-up emails take 15 minutes to write and get sent hours after the meeting. I show professionals how to get that email out in 60 seconds, with the notes and next steps already in it, using whatever email client they're already in. No new tool. Here's the prompt.
+
+─────────────────────────
+
+HOOK 03 — Summarise a document
+
+If someone sends you a 40-page report before a call, you have two options: read all of it, or know the right way to skip to what matters. I show executives and managers how to get the key points from any document in under 2 minutes, before the meeting starts. Here's exactly how.
+
+─────────────────────────
+
+HOOK 04 — Presentation from a doc
+
+Most people spend two to three hours turning a Word document into a slide deck. I show business owners and managers how to have a working draft in under five minutes, using a tool they already have in PowerPoint or Google Slides. One upload, one prompt. Here's what that looks like.
+
+─────────────────────────
+
+HOOK 05 — Missed meeting catch-up
+
+If you've ever missed a meeting and spent an hour catching up on the recording, there's a better way. I show professionals how to get the full summary, the decisions and the action items in under 2 minutes, without watching a single second of the replay. Here's how.
+
+─────────────────────────
+
+HOOK 06 — Research before a meeting
+
+Walking into a sales call without knowing the other person's numbers, their recent news or their business problems is a risk you don't need to take. I show business owners and sales professionals how to get a full company brief before any meeting, in 3 minutes. Here's the exact process.
+
+─────────────────────────
+
+HOOK 07 — Analyse a spreadsheet
+
+Most business owners have a spreadsheet full of numbers and no fast way to know what it's telling them. I show owners and managers how to get a plain-English answer from any spreadsheet in under a minute, without writing a single formula. Here's what to ask.
+
+─────────────────────────
+
+HOOK 08 — Proposal first draft
+
+The blank page at the start of a proposal kills more deals than the competition does. I show business owners and consultants how to get a working first draft out in 90 seconds, using the notes from their last meeting. Here's the prompt that does it.
+
+─────────────────────────
+
+HOOK 09 — Notes to client brief
+
+After a client call, most professionals have messy notes and an hour of cleanup ahead of them. I show consultants and account managers how to turn those notes into a polished client brief in under 3 minutes, using any AI tool they already have open. Here's exactly how.
+
+─────────────────────────
+
+HOOK 10 — Board update
+
+Writing the weekly or monthly leadership update used to take half a day: pulling the numbers, writing the narrative, checking the format. I show business owners and executives how to get a working first draft from a week of data in under 5 minutes. Here's the process.`;
+
+// ── State ─────────────────────────────────────────────────────────────────────
+let scrollY = 0;
+let speed = 45;        // pixels per second
+let fontSize = 32;
+let running = false;
+let lastTime = null;
+let rafId = null;
+let cameraStream = null;
+let mediaRecorder = null;
+let recChunks = [];
+let isRecording = false;
+
+// ── Elements ──────────────────────────────────────────────────────────────────
+const video       = document.getElementById('camera');
+const prompterEl  = document.getElementById('prompter-text');
+const tapHint     = document.getElementById('tap-hint');
+const statusEl    = document.getElementById('status');
+const recDot      = document.getElementById('rec-dot');
+const speedLabel  = document.getElementById('speed-label');
+const editPanel   = document.getElementById('edit-panel');
+const scriptInput = document.getElementById('script-input');
+
+// ── Camera ────────────────────────────────────────────────────────────────────
+async function startCamera() {
+  try {
+    cameraStream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: 'user', width: { ideal: 1920 }, height: { ideal: 1080 } },
+      audio: true
+    });
+    video.srcObject = cameraStream;
+  } catch (e) {
+    // No camera: just show black background
+    document.getElementById('overlay').style.background = 'rgba(0,0,0,0.85)';
+    showStatus('Camera not available — text only mode');
+  }
+}
+
+// ── Script ────────────────────────────────────────────────────────────────────
+function loadScript(text) {
+  prompterEl.textContent = text;
+  scrollY = 0;
+  prompterEl.style.transform = 'translateY(0px)';
+}
+
+// ── Scroll loop ───────────────────────────────────────────────────────────────
+function scrollLoop(ts) {
+  if (!running) return;
+  if (lastTime !== null) {
+    const delta = (ts - lastTime) / 1000;
+    scrollY += speed * delta;
+    const max = prompterEl.scrollHeight - window.innerHeight * 0.5;
+    if (scrollY >= max) {
+      scrollY = max;
+      stopScroll();
+      showStatus('End of script');
+      return;
+    }
+    prompterEl.style.transform = `translateY(-${scrollY}px)`;
+  }
+  lastTime = ts;
+  rafId = requestAnimationFrame(scrollLoop);
+}
+
+function startScroll() {
+  running = true;
+  lastTime = null;
+  tapHint.style.display = 'none';
+  document.getElementById('btn-play').textContent = '⏸ Pause';
+  rafId = requestAnimationFrame(scrollLoop);
+}
+
+function stopScroll() {
+  running = false;
+  if (rafId) cancelAnimationFrame(rafId);
+  document.getElementById('btn-play').textContent = '▶ Resume';
+}
+
+function resetScroll() {
+  stopScroll();
+  scrollY = 0;
+  prompterEl.style.transform = 'translateY(0px)';
+  tapHint.style.display = 'block';
+  document.getElementById('btn-play').textContent = '▶ Start';
+}
+
+// ── Status flash ──────────────────────────────────────────────────────────────
+let statusTimer;
+function showStatus(msg) {
+  statusEl.textContent = msg;
+  statusEl.classList.add('show');
+  clearTimeout(statusTimer);
+  statusTimer = setTimeout(() => statusEl.classList.remove('show'), 2000);
+}
+
+// ── Recording ─────────────────────────────────────────────────────────────────
+function startRec() {
+  if (!cameraStream) { showStatus('No camera to record'); return; }
+  recChunks = [];
+  // Record only the camera stream (clean, no overlay)
+  const videoOnly = new MediaStream(cameraStream.getVideoTracks());
+  const audioOnly = new MediaStream(cameraStream.getAudioTracks());
+  const combined  = new MediaStream([...videoOnly.getVideoTracks(), ...audioOnly.getAudioTracks()]);
+  const mimeType  = MediaRecorder.isTypeSupported('video/mp4') ? 'video/mp4' : 'video/webm';
+  mediaRecorder   = new MediaRecorder(combined, { mimeType });
+  mediaRecorder.ondataavailable = e => { if (e.data.size > 0) recChunks.push(e.data); };
+  mediaRecorder.onstop = saveRec;
+  mediaRecorder.start(100);
+  isRecording = true;
+  recDot.classList.add('show');
+  document.getElementById('btn-rec').textContent = '⏹ Stop';
+  document.getElementById('btn-rec').classList.add('recording');
+  showStatus('Recording started');
+}
+
+function stopRec() {
+  if (mediaRecorder && mediaRecorder.state !== 'inactive') mediaRecorder.stop();
+  isRecording = false;
+  recDot.classList.remove('show');
+  document.getElementById('btn-rec').textContent = '⏺ REC';
+  document.getElementById('btn-rec').classList.remove('recording');
+  showStatus('Saving...');
+}
+
+function saveRec() {
+  const ext  = recChunks[0]?.type?.includes('mp4') ? 'mp4' : 'webm';
+  const blob = new Blob(recChunks, { type: recChunks[0]?.type || 'video/webm' });
+  const url  = URL.createObjectURL(blob);
+  const a    = document.createElement('a');
+  a.href     = url;
+  a.download = `tdp-recording-${Date.now()}.${ext}`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+  showStatus('Saved to Downloads');
+}
+
+// ── Controls ──────────────────────────────────────────────────────────────────
+document.getElementById('btn-play').addEventListener('click', () => {
+  running ? stopScroll() : startScroll();
+});
+
+document.getElementById('prompter-wrap').addEventListener('click', (e) => {
+  if (e.target.closest('#controls') || e.target.closest('#edit-panel')) return;
+  running ? stopScroll() : startScroll();
+});
+
+document.getElementById('btn-faster').addEventListener('click', () => {
+  speed = Math.min(speed + 5, 150);
+  speedLabel.textContent = speed;
+  showStatus(`Speed: ${speed}`);
+});
+
+document.getElementById('btn-slower').addEventListener('click', () => {
+  speed = Math.max(speed - 5, 5);
+  speedLabel.textContent = speed;
+  showStatus(`Speed: ${speed}`);
+});
+
+document.getElementById('btn-larger').addEventListener('click', () => {
+  fontSize = Math.min(fontSize + 2, 64);
+  prompterEl.style.fontSize = fontSize + 'px';
+  showStatus(`Size: ${fontSize}px`);
+});
+
+document.getElementById('btn-smaller').addEventListener('click', () => {
+  fontSize = Math.max(fontSize - 2, 18);
+  prompterEl.style.fontSize = fontSize + 'px';
+  showStatus(`Size: ${fontSize}px`);
+});
+
+document.getElementById('btn-rec').addEventListener('click', () => {
+  isRecording ? stopRec() : startRec();
+});
+
+// Edit panel
+document.getElementById('btn-edit').addEventListener('click', () => {
+  stopScroll();
+  scriptInput.value = prompterEl.textContent;
+  editPanel.classList.add('open');
+});
+
+document.getElementById('btn-save').addEventListener('click', () => {
+  loadScript(scriptInput.value);
+  editPanel.classList.remove('open');
+  showStatus('Script updated');
+});
+
+// Double-tap to reset
+let lastTap = 0;
+document.getElementById('prompter-wrap').addEventListener('touchend', (e) => {
+  const now = Date.now();
+  if (now - lastTap < 300) {
+    resetScroll();
+    showStatus('Reset');
+  }
+  lastTap = now;
+});
+
+// Speed label
+speedLabel.textContent = speed;
+
+// ── Init ──────────────────────────────────────────────────────────────────────
+loadScript(DEFAULT_SCRIPT);
+startCamera();
+
+// Keep screen awake (where supported)
+if ('wakeLock' in navigator) {
+  navigator.wakeLock.request('screen').catch(() => {});
+}
+</script>
+</body>
+</html>
